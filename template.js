@@ -1,14 +1,11 @@
-const BigQuery = require('BigQuery');
 const JSON = require('JSON');
 const Math = require('Math');
 const Object = require('Object');
 const getAllEventData = require('getAllEventData');
-const getContainerVersion = require('getContainerVersion');
 const getCookieValues = require('getCookieValues');
 const getRequestHeader = require('getRequestHeader');
 const getTimestampMillis = require('getTimestampMillis');
 const getType = require('getType');
-const logToConsole = require('logToConsole');
 const makeInteger = require('makeInteger');
 const makeNumber = require('makeNumber');
 const makeString = require('makeString');
@@ -19,8 +16,6 @@ const sha256Sync = require('sha256Sync');
 
 /*==============================================================================
 ==============================================================================*/
-
-const traceId = getRequestHeader('trace-id');
 
 const eventData = getAllEventData();
 
@@ -48,17 +43,6 @@ if (data.useOptimisticScenario) {
 function sendTrackRequest(mappedEvent) {
   const postBody = mappedEvent;
   const postUrl = getPostUrl();
-
-  log({
-    Name: 'Nextdoor',
-    Type: 'Request',
-    TraceId: traceId,
-    EventName: mappedEvent.event_name,
-    RequestMethod: 'POST',
-    RequestUrl: postUrl,
-    RequestBody: postBody
-  });
-
   const cookieOptions = {
     domain: 'auto',
     path: '/',
@@ -75,16 +59,6 @@ function sendTrackRequest(mappedEvent) {
   sendHttpRequest(
     postUrl,
     (statusCode, headers, body) => {
-      log({
-        Name: 'Nextdoor',
-        Type: 'Response',
-        TraceId: traceId,
-        EventName: mappedEvent.event_name,
-        ResponseStatusCode: statusCode,
-        ResponseHeaders: headers,
-        ResponseBody: body
-      });
-
       if (!data.useOptimisticScenario) {
         if (statusCode >= 200 && statusCode < 400) {
           data.gtmOnSuccess();
@@ -185,15 +159,14 @@ function addCustomData(eventData, mappedData) {
     });
   }
 
-  if (eventData.currency) mappedData.custom.currency = eventData.currency;
-  else if (currencyFromItems) mappedData.custom.currency = currencyFromItems;
+  const currency = eventData.currency || currencyFromItems;
+  if (currency) mappedData.custom.currency = currency;
 
-  if (eventData['x-ga-mp1-ev'] && mappedData.custom.currency)
-    mappedData.custom.order_value = mappedData.custom.currency + eventData['x-ga-mp1-ev'];
-  else if (eventData['x-ga-mp1-tr'] && mappedData.custom.currency)
-    mappedData.custom.order_value = mappedData.custom.currency + eventData['x-ga-mp1-tr'];
-  else if (eventData.value && mappedData.custom.currency)
-    mappedData.custom.order_value = mappedData.custom.currency + eventData.value;
+  const value =
+    eventData['x-ga-mp1-ev'] || eventData['x-ga-mp1-tr'] || eventData.value || valueFromItems;
+  if (value && mappedData.custom.currency) {
+    mappedData.custom.order_value = mappedData.custom.currency + value;
+  }
 
   if (eventData.search_term) mappedData.custom.search_string = eventData.search_term;
   if (eventData.transaction_id) mappedData.custom.order_id = eventData.transaction_id;
@@ -223,16 +196,14 @@ function addAppData(eventData, mappedData) {
   const appId = data.appId || appData.app_id;
   if (appId) mappedData.app.app_id = appId;
 
-  if (appData.app_tracking_enabled)
-    mappedData.app.app_tracking_enabled = appData.app_tracking_enabled;
-  else if (eventData.app_tracking_enabled)
-    mappedData.app.app_tracking_enabled = eventData.app_tracking_enabled;
+  const appTrackingEnabled = appData.app_tracking_enabled || eventData.app_tracking_enabled;
+  if (appTrackingEnabled) mappedData.app.app_tracking_enabled = appTrackingEnabled;
 
-  if (appData.platform) mappedData.app.platform = appData.platform;
-  else if (eventData.platform) mappedData.app.platform = eventData.platform;
+  const platform = appData.platform || eventData.platform;
+  if (platform) mappedData.app.platform = platform;
 
-  if (appData.app_version) mappedData.app.app_version = appData.app_version;
-  else if (eventData.app_version) mappedData.app.app_version = eventData.app_version;
+  const appVersion = appData.app_version || eventData.app_version;
+  if (appVersion) mappedData.app.app_version = appVersion;
 
   if (data.appDataList) {
     data.appDataList.forEach((d) => {
@@ -255,8 +226,8 @@ function addServerData(eventData, mappedData) {
   mappedData.client_id = data.clientId;
   mappedData.partner_id = 'stapeio_gtm';
 
-  if (data.testEvent) mappedData.testEvent = data.testEvent;
-  else if (eventData.testEvent) mappedData.testEvent = eventData.testEvent;
+  const testEvent = eventData.test_event || data.testEvent;
+  if (testEvent) mappedData.test_event = testEvent;
 
   if (data.eventConversionType === 'website')
     mappedData.action_source_url = eventData.page_location || getRequestHeader('referer');
@@ -347,58 +318,52 @@ function addUserData(eventData, mappedData) {
 
   mappedData.customer.pixel_id = data.pixelId || eventData.pixel_id;
 
-  if (eventData.email) mappedData.customer.email = eventData.email;
-  else if (user_data.email_address) mappedData.customer.email = user_data.email_address;
-  else if (user_data.email) mappedData.customer.email = user_data.email;
-  else if (user_data.sha256_email_address)
-    mappedData.customer.email = user_data.sha256_email_address;
+  const email =
+    eventData.email || user_data.email_address || user_data.email || user_data.sha256_email_address;
+  if (email) mappedData.customer.email = email;
 
-  if (eventData.phone) mappedData.customer.phone_number = eventData.phone;
-  else if (user_data.phone_number) mappedData.customer.phone_number = user_data.phone_number;
-  else if (user_data.sha256_phone_number)
-    mappedData.customer.phone_number = user_data.sha256_phone_number;
+  const phone = eventData.phone || user_data.phone_number || user_data.sha256_phone_number;
+  if (phone) mappedData.customer.phone_number = phone;
 
-  if (eventData.lastName) mappedData.customer.ln = eventData.lastName;
-  else if (eventData.LastName) mappedData.customer.ln = eventData.LastName;
-  else if (eventData.nameLast) mappedData.customer.ln = eventData.nameLast;
-  else if (eventData.last_name) mappedData.customer.ln = eventData.last_name;
-  else if (user_data.last_name) mappedData.customer.ln = user_data.last_name;
-  else if (address.sha256_last_name) mappedData.customer.ln = address.sha256_last_name;
+  const lastName =
+    eventData.lastName ||
+    eventData.LastName ||
+    eventData.nameLast ||
+    eventData.last_name ||
+    user_data.last_name ||
+    address.sha256_last_name;
+  if (lastName) mappedData.customer.ln = lastName;
 
-  if (eventData.firstName) mappedData.customer.fn = eventData.firstName;
-  else if (eventData.FirstName) mappedData.customer.fn = eventData.FirstName;
-  else if (eventData.nameFirst) mappedData.customer.fn = eventData.nameFirst;
-  else if (eventData.first_name) mappedData.customer.fn = eventData.first_name;
-  else if (user_data.first_name) mappedData.customer.fn = user_data.first_name;
-  else if (address.sha256_first_name) mappedData.customer.fn = address.sha256_first_name;
+  const firstName =
+    eventData.firstName ||
+    eventData.FirstName ||
+    eventData.nameFirst ||
+    eventData.first_name ||
+    user_data.first_name ||
+    address.sha256_first_name;
+  if (firstName) mappedData.customer.fn = firstName;
 
   if (eventData.date_of_birth) mappedData.customer.date_of_birth = eventData.date_of_birth;
 
-  if (eventData.street_address) mappedData.customer.street_address = eventData.street_address;
-  else if (address.street_address) mappedData.customer.street_address = address.street_address;
-  else if (address.street) mappedData.customer.street_address = address.street;
+  const streetAddress = eventData.street_address || address.street_address || address.street;
+  if (streetAddress) mappedData.customer.street_address = streetAddress;
 
-  if (eventData.city) mappedData.customer.city = eventData.city;
-  else if (address.city) mappedData.customer.city = address.city;
+  const city = eventData.city || address.city;
+  if (city) mappedData.customer.city = city;
 
-  if (eventData.state) mappedData.customer.state = eventData.state;
-  else if (eventData.region) mappedData.customer.state = eventData.region;
-  else if (user_data.region) mappedData.customer.state = user_data.region;
-  else if (address.region) mappedData.customer.state = address.region;
+  const state = eventData.state || eventData.region || user_data.region || address.region;
+  if (state) mappedData.customer.state = state;
 
-  if (eventData.zip) mappedData.customer.zip_code = eventData.zip;
-  else if (eventData.postal_code) mappedData.customer.zip_code = eventData.postal_code;
-  else if (user_data.postal_code) mappedData.customer.zip_code = user_data.postal_code;
-  else if (address.postal_code) mappedData.customer.zip_code = address.postal_code;
+  const zip =
+    eventData.zip || eventData.postal_code || user_data.postal_code || address.postal_code;
+  if (zip) mappedData.customer.zip_code = zip;
 
-  if (eventData.countryCode) mappedData.customer.country = eventData.countryCode;
-  else if (eventData.country) mappedData.customer.country = eventData.country;
-  else if (user_data.country) mappedData.customer.country = user_data.country;
-  else if (address.country) mappedData.customer.country = address.country;
+  const countryCode =
+    eventData.countryCode || eventData.country || user_data.country || address.country;
+  if (countryCode) mappedData.customer.country = countryCode;
 
-  if (eventData.external_id) mappedData.customer.external_id = eventData.external_id;
-  else if (eventData.user_id) mappedData.customer.external_id = eventData.user_id;
-  else if (eventData.userId) mappedData.customer.external_id = eventData.userId;
+  const externalId = eventData.external_id || eventData.user_id || eventData.userId;
+  if (externalId) mappedData.customer.external_id = externalId;
 
   if (eventData.ip_override) {
     mappedData.customer.client_ip_address = eventData.ip_override.split(' ').join('').split(',')[0];
@@ -507,7 +472,7 @@ function isHashed(value) {
 
 function isValidValue(value) {
   const valueType = getType(value);
-  return valueType !== 'null' && valueType !== 'undefined' && value !== '';
+  return valueType !== 'null' && valueType !== 'undefined' && value !== '' && value === value;
 }
 
 function isConsentGivenOrNotRequired() {
@@ -515,92 +480,4 @@ function isConsentGivenOrNotRequired() {
   if (eventData.consent_state) return !!eventData.consent_state.ad_storage;
   const xGaGcs = eventData['x-ga-gcs'] || ''; // x-ga-gcs is a string like "G110"
   return xGaGcs[2] === '1';
-}
-
-function log(rawDataToLog) {
-  const logDestinationsHandlers = {};
-  if (determinateIsLoggingEnabled()) logDestinationsHandlers.console = logConsole;
-  if (determinateIsLoggingEnabledForBigQuery()) logDestinationsHandlers.bigQuery = logToBigQuery;
-
-  const keyMappings = {
-    // No transformation for Console is needed.
-    bigQuery: {
-      Name: 'tag_name',
-      Type: 'type',
-      TraceId: 'trace_id',
-      EventName: 'event_name',
-      RequestMethod: 'request_method',
-      RequestUrl: 'request_url',
-      RequestBody: 'request_body',
-      ResponseStatusCode: 'response_status_code',
-      ResponseHeaders: 'response_headers',
-      ResponseBody: 'response_body'
-    }
-  };
-
-  for (const logDestination in logDestinationsHandlers) {
-    const handler = logDestinationsHandlers[logDestination];
-    if (!handler) continue;
-
-    const mapping = keyMappings[logDestination];
-    const dataToLog = mapping ? {} : rawDataToLog;
-
-    if (mapping) {
-      for (const key in rawDataToLog) {
-        const mappedKey = mapping[key] || key;
-        dataToLog[mappedKey] = rawDataToLog[key];
-      }
-    }
-
-    handler(dataToLog);
-  }
-}
-
-function logConsole(dataToLog) {
-  logToConsole(JSON.stringify(dataToLog));
-}
-
-function logToBigQuery(dataToLog) {
-  const connectionInfo = {
-    projectId: data.logBigQueryProjectId,
-    datasetId: data.logBigQueryDatasetId,
-    tableId: data.logBigQueryTableId
-  };
-
-  dataToLog.timestamp = getTimestampMillis();
-
-  ['request_body', 'response_headers', 'response_body'].forEach((p) => {
-    dataToLog[p] = JSON.stringify(dataToLog[p]);
-  });
-
-  const bigquery =
-    getType(BigQuery) === 'function' ? BigQuery() /* Only during Unit Tests */ : BigQuery;
-  bigquery.insert(connectionInfo, [dataToLog], { ignoreUnknownValues: true });
-}
-
-function determinateIsLoggingEnabled() {
-  const containerVersion = getContainerVersion();
-  const isDebug = !!(
-    containerVersion &&
-    (containerVersion.debugMode || containerVersion.previewMode)
-  );
-
-  if (!data.logType) {
-    return isDebug;
-  }
-
-  if (data.logType === 'no') {
-    return false;
-  }
-
-  if (data.logType === 'debug') {
-    return isDebug;
-  }
-
-  return data.logType === 'always';
-}
-
-function determinateIsLoggingEnabledForBigQuery() {
-  if (data.bigQueryLogType === 'no') return false;
-  return data.bigQueryLogType === 'always';
 }

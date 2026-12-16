@@ -943,7 +943,12 @@ function getClickId() {
   if (parsedUrl && parsedUrl.searchParams.ndclid) {
     return parsedUrl.searchParams.ndclid;
   }
-  return getCookieValues('_ndclid')[0] || commonCookie._ndclid;
+  return (
+    getCookieValues('ndclid')[0] || // Nextdoor Pixel (JS) cookie
+    commonCookie.ndclid ||
+    getCookieValues('_ndclid')[0] || // sGTM cookie
+    commonCookie._ndclid
+  );
 }
 
 /*==============================================================================
@@ -1127,6 +1132,10 @@ ___SERVER_PERMISSIONS___
             "listItem": [
               {
                 "type": 1,
+                "string": "ndclid"
+              },
+              {
+                "type": 1,
                 "string": "_ndclid"
               }
             ]
@@ -1267,7 +1276,81 @@ ___SERVER_PERMISSIONS___
 
 ___TESTS___
 
-scenarios: []
+scenarios:
+- name: '[Click ID] Uses each source when it is the only one available and stores it'
+  code: |-
+    [
+      { eventData: { click_id: 'fromEventData' }, expected: 'fromEventData' },
+      { eventData: { page_location: 'https://example.com/?ndclid=fromUrl' }, expected: 'fromUrl' },
+      { cookies: { ndclid: 'fromPixelCookie' }, expected: 'fromPixelCookie' },
+      { eventData: { common_cookie: { ndclid: 'fromPixelCommonCookie' } }, expected: 'fromPixelCommonCookie' },
+      { cookies: { _ndclid: 'fromTagCookie' }, expected: 'fromTagCookie' },
+      { eventData: { common_cookie: { _ndclid: 'fromTagCommonCookie' } }, expected: 'fromTagCommonCookie' }
+    ].forEach((scenario) => {
+      const result = runClickIdScenario(scenario);
+
+      assertThat(result.sentClickId).isEqualTo(scenario.expected);
+      assertThat(result.storedCookies).isEqualTo({ _ndclid: scenario.expected });
+    });
+
+    assertApi('gtmOnSuccess').wasCalled();
+    assertApi('gtmOnFailure').wasNotCalled();
+- name: '[Click ID] Follows the source priority when several are available'
+  code: |-
+    const urlWithClickId = 'https://example.com/?ndclid=fromUrl';
+    const cookies = { ndclid: 'fromPixelCookie', _ndclid: 'fromTagCookie' };
+
+    [
+      {
+        userDataList: [{ name: 'click_id', value: 'fromUI' }],
+        eventData: { click_id: 'fromEventData', page_location: urlWithClickId },
+        cookies: cookies,
+        expected: 'fromUI'
+      },
+      {
+        eventData: { click_id: 'fromEventData', page_location: urlWithClickId },
+        cookies: cookies,
+        expected: 'fromEventData'
+      },
+      { eventData: { page_location: urlWithClickId }, cookies: cookies, expected: 'fromUrl' },
+      // The tag cookie may hold an older click than the one the Nextdoor Pixel has just stored.
+      { cookies: cookies, expected: 'fromPixelCookie' },
+      {
+        eventData: { common_cookie: { ndclid: 'fromPixelCommonCookie' } },
+        cookies: { _ndclid: 'fromTagCookie' },
+        expected: 'fromPixelCommonCookie'
+      }
+    ].forEach((scenario) => {
+      const result = runClickIdScenario(scenario);
+
+      assertThat(result.sentClickId).isEqualTo(scenario.expected);
+      assertThat(result.storedCookies).isEqualTo({ _ndclid: scenario.expected });
+    });
+
+    assertApi('gtmOnSuccess').wasCalled();
+    assertApi('gtmOnFailure').wasNotCalled();
+- name: '[Click ID] Is not sent or stored when no source has it'
+  code: |-
+    const result = runClickIdScenario({
+      eventData: { page_location: 'https://example.com/?foo=bar' }
+    });
+
+    assertThat(result.sentClickId).isUndefined();
+    assertApi('setCookie').wasNotCalled();
+    assertApi('gtmOnSuccess').wasCalled();
+    assertApi('gtmOnFailure').wasNotCalled();
+- name: '[Click ID] Is sent but not stored when the cookie is disabled'
+  code: |-
+    mockData.notSetClickID = true;
+
+    const result = runClickIdScenario({
+      cookies: { ndclid: 'fromPixelCookie' }
+    });
+
+    assertThat(result.sentClickId).isEqualTo('fromPixelCookie');
+    assertApi('setCookie').wasNotCalled();
+    assertApi('gtmOnSuccess').wasCalled();
+    assertApi('gtmOnFailure').wasNotCalled();
 setup: |-
   const Promise = require('Promise');
   const JSON = require('JSON');
@@ -1302,8 +1385,33 @@ setup: |-
     if (header === 'trace-id') return 'expectedTraceId';
   });
 
+  // Runs the tag with the given click ID sources. Returns the click ID sent and the cookies stored.
+  const runClickIdScenario = (scenario) => {
+    const cookies = scenario.cookies || {};
+    const result = { storedCookies: {} };
+
+    mock('getAllEventData', () => scenario.eventData || {});
+    mock('getCookieValues', (name) => (cookies[name] ? [cookies[name]] : []));
+    mock('setCookie', (name, value) => {
+      result.storedCookies[name] = value;
+    });
+    mock('sendHttpRequest', (requestUrl, callback, requestOptions, requestBody) => {
+      result.sentClickId = JSON.parse(requestBody).customer.click_id;
+      callback(200);
+    });
+
+    mockData.userDataList = scenario.userDataList;
+    runCode(mockData);
+
+    return result;
+  };
+
 
 ___NOTES___
+
+2026-12-16 - Change Notes:
+  - Read the click ID from the ndclid cookie set by the Nextdoor Pixel, so conversions without ndclid in the URL keep attribution. It takes priority over the tag's own _ndclid cookie, which may hold an older click.
+  - Allow the tag to read the ndclid cookie (new permission to approve when updating the template).
 
 2026-05-25 Change Notes:
  - Logging removal.

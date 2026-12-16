@@ -388,7 +388,12 @@ function getClickId() {
   if (parsedUrl && parsedUrl.searchParams.ndclid) {
     return parsedUrl.searchParams.ndclid;
   }
-  return getCookieValues('_ndclid')[0] || commonCookie._ndclid;
+  return (
+    getCookieValues('ndclid')[0] || // Nextdoor Pixel (JS) cookie
+    commonCookie.ndclid ||
+    getCookieValues('_ndclid')[0] || // sGTM cookie
+    commonCookie._ndclid
+  );
 }
 
 /*==============================================================================

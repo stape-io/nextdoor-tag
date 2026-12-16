@@ -12,6 +12,20 @@ Nextdoor CAPI tag automatically normalized and hashed with lowercase hex SHA256 
 
 The tag supports event deduplication.
 
+### Click ID
+
+The tag sends the Nextdoor click ID (`ndclid`) as `customer.click_id`. It uses the first value found, in this order:
+
+1. The **Click ID** property in the tag's user data parameters.
+2. The `click_id` event data parameter.
+3. The `ndclid` URL parameter of the page.
+4. The `ndclid` cookie, set by the Nextdoor Pixel in the browser.
+5. The `_ndclid` cookie, set by this tag.
+
+When a click ID is found, the tag stores it in the `_ndclid` cookie for 1 year, unless **Not set Click ID cookie** is enabled.
+
+If the server container can't read your website's cookies (for example, because it runs on a different domain), send the value of the `ndclid` cookie as the `click_id` event parameter.
+
 ## Useful links:
 
 - [Step-by-step guide on how to configure Nextdoor Conversions API Tag for Google Tag Manager Server Container](https://stape.io/blog/nextdoor-server-side-tracking)

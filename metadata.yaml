@@ -1,6 +1,8 @@
 homepage: 'https://stape.io/'
 documentation: 'https://github.com/stape-io/nextdoor-tag'
 versions:
+  - sha: 1c6ac35331b94f9ab0d09208597d05e24992f372
+    changeNotes: Update event names and parameters to the current Nextdoor API, add Automap and Cookie Settings and fix user data hashing.
   - sha: 6c6d3eba266ce895282df6b2ebdcacc972b566e0
     changeNotes: Add support to read 'ndclid' cookie from pixel and related tests.
   - sha: 0107c966673a75355fcf60f7e27b6287753c72b9
